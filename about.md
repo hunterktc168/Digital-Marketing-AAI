@@ -1,6 +1,6 @@
 # AAI Global Kit Generator (Ad Localizer)
 
-**AAI Global Kit Generator** is a full-stack web application designed to scale localized marketing assets from a single master advertisement image. Using server-side **Gemini 3.1 Flash Image** (`gemini-3.1-flash-image-preview`) generation, it translates on-image copy into the primary language of selected target countries while preserving the original composition, typography style, colors, and visual elements.
+**AAI Global Kit Generator** is a full-stack web application designed to scale localized marketing assets from a single master advertisement image. Using server-side **Gemini 3.1 Flash Image** (`gemini-3.1-flash-lite-image`) generation, it translates on-image copy into the primary language of selected target countries while preserving the original composition, typography style, colors, and visual elements.
 
 ---
 
@@ -14,8 +14,9 @@
 - Includes one-click regional preset bundles (**DACH**, **APAC Key**, **LATAM**, **Nordics**) plus a searchable autocomplete combobox populated with an ISO 3166-1 list of **195 countries**.
 - Supports full keyboard navigation (`ArrowUp`, `ArrowDown`, `Enter`, `Escape`), removable market tags, and batch clearing.
 
-### 3. Aspect Ratio Configuration
-- Visual aspect ratio selector with proportional wireframe SVG frames for five supported ratios:
+### 3. Template Gallery & Aspect Ratio Configuration
+- Includes a filterable **Template Gallery** (`All Platforms`, `Instagram`, `Facebook`, `LinkedIn`, `X`, `Display`) with 14 common marketing placements (**Stories**, **Banners**, **Cards**) displaying exact target pixel dimensions (`1080 × 1920`, `1080 × 1080`, `1200 × 675`, `1600 × 900`, `1920 × 1080`, etc.) to pre-fill the generator's output framing.
+- Visual aspect ratio selector with proportional wireframe SVG frames for five supported ratios sent to `imageConfig.aspectRatio`:
   - `16:9` (default)
   - `1:1`
   - `9:16`
@@ -29,14 +30,15 @@
 - Provides segmented status filter tabs (**All**, **Ready**, **Pending**, **Failed**), **Grid / List** layout switching, and per-card **Retry** for failed markets.
 - Includes an interactive **Before / After Comparison Modal** with a draggable vertical split slider and keyboard navigation (`ArrowLeft`, `ArrowRight`, `Escape`).
 
-### 5. Theme Toggle, Asset Export & Campaign Reset
+### 5. Export Settings, Theme Toggle & Campaign Reset
+- **Export Settings (`4. Export Settings`)**: Choose target output file format (**PNG** lossless, **WebP**, or **JPG**) and compression quality (`10%–100%` slider with **Compact 70%**, **Balanced 85%**, and **High 95%** presets for WebP/JPG) using browser Canvas transcoding on export.
 - **Light / Dark Theme Toggle**: Switches between a cool Mineral Slate & Verdigris Teal light theme and an obsidian dark theme, persisted in `localStorage` without flash on reload.
-- **Per-Asset & Batch Export**: Download individual localized creatives in their returned format (`.jpg`, `.png`, or `.webp` as `localized_ad_<market>.<ext>`) or trigger staggered **Export All** downloads.
+- **Per-Asset & Batch Export**: Download individual localized creatives in the configured export format (`localized_ad_<market>.<ext>`) or trigger staggered **Export** downloads for all ready assets.
 - **Reset (`New Campaign`)**: Aborts any in-flight generation requests and resets inputs and results.
 
 ### 6. Server-Side API & Health Endpoint
 - `GET /api/health` — Returns `{ "status": "ok" }` for service health checks.
-- `POST /api/generate` — Validates `market` (against the 195-country allowlist), `refImage` (Base64), `mimeType` (`image/jpeg`, `image/png`, `image/webp`), and `ratio` (`16:9`, `1:1`, `9:16`, `4:3`, `3:4`), reads `GEMINI_API_KEY` (or `API_KEY`) from server environment variables, invokes `gemini-3.1-flash-image-preview`, and returns `{ "base64Image": "...", "mimeType": "..." }`.
+- `POST /api/generate` — Validates `market` (against the 195-country allowlist), `refImage` (Base64), `mimeType` (`image/jpeg`, `image/png`, `image/webp`), and `ratio` (`16:9`, `1:1`, `9:16`, `4:3`, `3:4`), reads `GEMINI_API_KEY` (or `API_KEY`) from server environment variables, invokes `gemini-3.1-flash-lite-image`, and returns `{ "base64Image": "...", "mimeType": "..." }`.
 
 ---
 
@@ -49,7 +51,7 @@
 | **Styling** | Tailwind CSS (`@tailwindcss/vite`, `tailwindcss`) | `^4.2.1` (`@custom-variant dark`) |
 | **Icons** | Custom inline geometric SVG icon library (`src/icons.ts`) | Zero external icon dependencies |
 | **Backend** | Express | `^4.21.2` |
-| **AI SDK & Model** | `@google/genai` (`gemini-3.1-flash-image-preview`) | `^1.29.0` |
+| **AI SDK & Model** | `@google/genai` (`gemini-3.1-flash-lite-image`) | `^1.29.0` |
 | **Dev & Bundling** | Vite (`^6.2.0`), `tsx` (`^4.21.0`), `esbuild` (`^0.28.0`) | Node `@types/node` `^22.14.0` |
 
 ### Architecture Overview

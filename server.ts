@@ -96,51 +96,66 @@ async function startServer() {
           },
         },
       });
-      const model = "gemini-3.1-flash-image-preview";
-      const contents = [
-        {
-          role: "user",
-          parts: [
-            {
-              inlineData: {
-                mimeType: resolvedMimeType,
-                data: refImage,
+      const model = "gemini-3.1-flash-lite-image";
+      const contents = {
+        parts: [
+          {
+            inlineData: {
+              mimeType: resolvedMimeType,
+              data: refImage,
+            },
+          },
+          {
+            text: `Translate all text in this advertisement image to the language of ${market}. ONLY translate the text - do not add any cultural imagery, flags, national symbols, or stereotypical visual elements. Keep the image, composition, styling, colors, and all visual elements exactly the same as the original. The only change should be the language of the text.`,
+          },
+        ],
+      };
+
+      const maxAttempts = 3;
+      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
+      let lastError: unknown = null;
+
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          response = await ai.models.generateContent({
+            model,
+            contents,
+            config: {
+              imageConfig: {
+                aspectRatio: resolvedRatio,
               },
             },
-            {
-              text: `Translate all text in this advertisement image to the language of ${market}. ONLY translate the text - do not add any cultural imagery, flags, national symbols, or stereotypical visual elements. Keep the image, composition, styling, colors, and all visual elements exactly the same as the original. The only change should be the language of the text.`,
-            },
-          ],
-        },
-      ];
+          });
+          break;
+        } catch (err: unknown) {
+          lastError = err;
+          const status =
+            err && typeof err === "object" && "status" in err
+              ? Number((err as { status?: number }).status)
+              : 500;
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const isZeroQuota = /limit:\s*0/i.test(errMsg);
+          const isTransient = (status === 429 || status === 503) && !isZeroQuota;
+          if (!isTransient || attempt === maxAttempts - 1) {
+            throw err;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 600 * Math.pow(2, attempt)));
+        }
+      }
 
-      const response = await ai.models.generateContentStream({
-        model,
-        config: {
-          responseModalities: ["IMAGE", "TEXT"],
-          imageConfig: {
-            aspectRatio: resolvedRatio,
-          },
-        },
-        contents,
-      });
+      if (!response) {
+        throw lastError ?? new Error("Failed to receive response from image model.");
+      }
 
       let base64Image: string | null = null;
       let outputMimeType = "image/png";
 
-      for await (const chunk of response) {
-        const parts = chunk.candidates?.[0]?.content?.parts;
-        if (!parts) {
-          continue;
+      for (const part of response.candidates?.[0]?.content?.parts ?? []) {
+        if (part.inlineData?.data) {
+          base64Image = part.inlineData.data;
+          outputMimeType = part.inlineData.mimeType || "image/png";
+          break;
         }
-        for (const part of parts) {
-          if (part.inlineData?.data) {
-            base64Image = part.inlineData.data;
-            outputMimeType = part.inlineData.mimeType || "image/png";
-            break;
-          }
-        }
-        if (base64Image) break;
       }
 
       if (!base64Image) {
@@ -156,6 +171,7 @@ async function startServer() {
           ? Number((error as { status?: number }).status)
           : 500;
       const safeStatus = statusCode >= 400 && statusCode < 600 ? statusCode : 500;
+      const rawMessage = error instanceof Error ? error.message : "";
 
       let clientMessage = "Failed to generate localized image. Please try again.";
       if (safeStatus === 400 || safeStatus === 403) {
@@ -163,7 +179,9 @@ async function startServer() {
       } else if (safeStatus === 404) {
         clientMessage = "Configured image model is unavailable or unsupported.";
       } else if (safeStatus === 429) {
-        clientMessage = "Rate limit or quota exceeded. Please wait and try again or check billing tier.";
+        clientMessage = /limit:\s*0/i.test(rawMessage)
+          ? "Image generation requires a paid Gemini API key (free-tier quota is 0). Please select a billing-enabled API key in Settings > Secrets."
+          : "Rate limit or quota exceeded. Please wait a moment and try again, or check your billing tier in Settings > Secrets.";
       }
 
       res.status(safeStatus).json({ error: clientMessage });

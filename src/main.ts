@@ -10,8 +10,27 @@ import {
   COUNTRIES,
   type AspectRatioValue,
 } from '../shared/constants';
+import { renderExportSettings } from './components/export-settings';
+import { renderTemplateGallery } from './components/template-gallery';
 import { icons } from './icons';
-import type { AppState, MarketResult, ResultFilter, ThemeMode, UploadedImage, ViewMode } from './types';
+import { MARKETING_TEMPLATES, type MarketingTemplate } from './templates';
+import type {
+  AppState,
+  ExportSettings,
+  MarketResult,
+  ResultFilter,
+  ThemeMode,
+  UploadedImage,
+  ViewMode,
+  WorkspaceTab,
+} from './types';
+import {
+  escapeHtml,
+  formatBytes,
+  formatMimeShort,
+  sanitizeImageMime,
+  triggerDownload,
+} from './utils';
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const THEME_STORAGE_KEY = 'aai-theme';
@@ -23,50 +42,8 @@ const MARKET_PRESETS: ReadonlyArray<{ id: string; label: string; countries: read
   { id: 'nordics', label: 'Nordics', countries: ['Sweden', 'Norway', 'Denmark', 'Finland'] },
 ];
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function formatMimeShort(mimeType: string): string {
-  if (mimeType === 'image/png') return 'PNG';
-  if (mimeType === 'image/webp') return 'WebP';
-  return 'JPEG';
-}
-
-function getExtensionFromMime(mimeType: string): string {
-  if (mimeType === 'image/png') return 'png';
-  if (mimeType === 'image/webp') return 'webp';
-  return 'jpg';
-}
-
-function sanitizeImageMime(mimeType: string): string {
-  return ALLOWED_IMAGE_MIME_TYPES.has(mimeType) ? mimeType : 'image/png';
-}
-
 function getInitialTheme(): ThemeMode {
   return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
-}
-
-function triggerDownload(base64: string, mimeType: string, market: string): void {
-  const safeMime = sanitizeImageMime(mimeType);
-  const ext = getExtensionFromMime(safeMime);
-  const a = document.createElement('a');
-  a.href = `data:${safeMime};base64,${base64}`;
-  a.download = `localized_ad_${market.toLowerCase().replace(/\s+/g, '_')}.${ext}`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
 }
 
 function readImageDimensions(dataUrl: string): Promise<{ width: number; height: number }> {
@@ -89,11 +66,18 @@ class AdLocalizerApp {
     this.root = root;
     this.state = {
       theme: getInitialTheme(),
+      workspaceTab: 'templates',
+      selectedTemplateId: null,
+      templatePlatform: 'all',
       uploadedReference: null,
       uploadError: null,
       isDragging: false,
       selectedMarkets: [],
       aspectRatio: '16:9',
+      exportSettings: {
+        format: 'png',
+        quality: 90,
+      },
       countrySearch: '',
       showCountryDropdown: false,
       activeCountryIndex: -1,
@@ -118,7 +102,7 @@ class AdLocalizerApp {
         <header id="app-header" class="h-16 px-6 lg:px-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-6 shrink-0"></header>
 
         <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
-          <aside class="lg:col-span-5 xl:col-span-4 border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 lg:p-8 flex flex-col gap-7 lg:overflow-y-auto">
+          <aside class="lg:col-span-5 xl:col-span-4 border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 lg:p-8 flex flex-col gap-6 lg:overflow-y-auto">
             <div class="space-y-1.5">
               <h1 class="font-display text-3xl xl:text-[34px] font-semibold tracking-tight leading-tight text-[var(--text-primary)]">
                 Ad Localizer Studio
@@ -172,6 +156,10 @@ class AdLocalizerApp {
 
             <section id="aspect-section" aria-labelledby="heading-aspect"></section>
 
+            <div class="h-px bg-[var(--border-subtle)]"></div>
+
+            <section id="export-section" aria-labelledby="heading-export"></section>
+
             <div id="generate-section" class="pt-1"></div>
           </aside>
 
@@ -187,7 +175,6 @@ class AdLocalizerApp {
   }
 
   private bindGlobalListeners(): void {
-    // Keyboard shortcuts for modal & combobox
     document.addEventListener('keydown', (e) => {
       if (this.state.inspectMarket) {
         if (e.key === 'Escape') {
@@ -203,7 +190,6 @@ class AdLocalizerApp {
       }
     });
 
-    // Combobox listeners (input element stays mounted so typing never loses focus)
     const input = this.el<HTMLInputElement>('#country-search');
     const combobox = this.el('#combobox-container');
 
@@ -283,6 +269,11 @@ class AdLocalizerApp {
     return ASPECT_RATIOS.find((ar) => ar.value === this.state.aspectRatio)?.css ?? 'aspect-video';
   }
 
+  private getActiveTemplate(): MarketingTemplate | null {
+    if (!this.state.selectedTemplateId) return null;
+    return MARKETING_TEMPLATES.find((t) => t.id === this.state.selectedTemplateId) ?? null;
+  }
+
   private toggleTheme(): void {
     const next: ThemeMode = this.state.theme === 'dark' ? 'light' : 'dark';
     this.state.theme = next;
@@ -293,6 +284,38 @@ class AdLocalizerApp {
       // Ignore storage failures
     }
     this.renderHeader();
+  }
+
+  private applyTemplate(template: MarketingTemplate): void {
+    this.state.selectedTemplateId = template.id;
+    this.state.aspectRatio = template.aspectRatio;
+    this.renderHeader();
+    this.renderAspectSection();
+    this.renderResultsToolbar();
+    this.renderResultsViewport();
+  }
+
+  private clearTemplatePreset(): void {
+    this.state.selectedTemplateId = null;
+    this.renderHeader();
+    this.renderAspectSection();
+    this.renderResultsToolbar();
+    this.renderResultsViewport();
+  }
+
+  private updateExportSettings(
+    next: ExportSettings,
+    options?: { liveRangeOnly?: boolean }
+  ): void {
+    this.state.exportSettings = next;
+    if (!options?.liveRangeOnly) {
+      this.renderExportSection();
+    }
+    this.renderResultsToolbar();
+    const modalBtnLabel = this.root.querySelector('#modal-download-label');
+    if (modalBtnLabel) {
+      modalBtnLabel.textContent = `Download ${next.format.toUpperCase()}`;
+    }
   }
 
   private async processUploadedFile(file: File): Promise<void> {
@@ -338,6 +361,7 @@ class AdLocalizerApp {
         height: dims.height,
       };
       this.state.uploadedReference = uploaded;
+      this.renderHeader();
       this.renderUploadSection();
       this.renderGenerateSection();
       this.renderResultsViewport();
@@ -446,6 +470,7 @@ class AdLocalizerApp {
     const ratioSnapshot = this.state.aspectRatio;
 
     this.state.isGenerating = true;
+    this.state.workspaceTab = 'studio';
     this.state.filter = 'all';
     this.state.results = marketsToGenerate.map((market) => ({
       market,
@@ -559,10 +584,11 @@ class AdLocalizerApp {
     const ready = this.state.results.filter(
       (r): r is MarketResult & { image: string } => Boolean(r.image)
     );
+    const settingsSnapshot = { ...this.state.exportSettings };
     ready.forEach((res, idx) => {
       window.setTimeout(() => {
-        triggerDownload(res.image, res.mimeType, res.market);
-      }, idx * 150);
+        void triggerDownload(res.image, res.mimeType, res.market, settingsSnapshot);
+      }, idx * 180);
     });
   }
 
@@ -572,9 +598,13 @@ class AdLocalizerApp {
     this.campaignId += 1;
     this.stopElapsedTimer();
     this.state.isGenerating = false;
+    this.state.workspaceTab = 'templates';
+    this.state.selectedTemplateId = null;
+    this.state.templatePlatform = 'all';
     this.state.uploadedReference = null;
     this.state.uploadError = null;
     this.state.selectedMarkets = [];
+    this.state.aspectRatio = '16:9';
     this.state.countrySearch = '';
     this.state.showCountryDropdown = false;
     this.state.activeCountryIndex = -1;
@@ -614,6 +644,7 @@ class AdLocalizerApp {
     this.renderUploadSection();
     this.renderMarketsState();
     this.renderAspectSection();
+    this.renderExportSection();
     this.renderGenerateSection();
     this.renderResultsToolbar();
     this.renderResultsViewport();
@@ -626,7 +657,8 @@ class AdLocalizerApp {
     const hasSessionContent =
       Boolean(this.state.uploadedReference) ||
       this.state.selectedMarkets.length > 0 ||
-      this.state.results.length > 0;
+      this.state.results.length > 0 ||
+      Boolean(this.state.selectedTemplateId);
 
     header.innerHTML = `
       <div class="flex items-center gap-3 whitespace-nowrap shrink-0">
@@ -969,13 +1001,46 @@ class AdLocalizerApp {
 
   private renderAspectSection(): void {
     const section = this.el('#aspect-section');
+    const activeTemplate = this.getActiveTemplate();
+
     section.innerHTML = `
       <div class="flex items-center justify-between gap-2 mb-3">
         <h2 id="heading-aspect" class="text-sm font-semibold text-[var(--text-primary)]">
           3. Output Aspect Ratio
         </h2>
-        <span class="font-mono-tabular text-xs text-[var(--text-muted)]">${this.state.aspectRatio}</span>
+        <button
+          id="open-template-gallery-btn"
+          type="button"
+          class="text-xs font-medium text-[var(--accent)] hover:underline underline-offset-2 whitespace-nowrap"
+        >
+          ${activeTemplate ? 'Change template' : 'Browse templates'}
+        </button>
       </div>
+
+      ${
+        activeTemplate
+          ? `<div class="mb-3 px-3 py-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] flex items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-[var(--accent)] shrink-0 flex items-center">
+                  ${icons.platformIcon(activeTemplate.platform, 'w-4 h-4')}
+                </span>
+                <span class="font-medium text-[var(--text-primary)] truncate">${escapeHtml(activeTemplate.name)}</span>
+                <span class="font-mono-tabular text-[var(--text-secondary)] whitespace-nowrap shrink-0">
+                  ${activeTemplate.widthPx}×${activeTemplate.heightPx}
+                </span>
+              </div>
+              <button
+                id="sidebar-clear-template-btn"
+                type="button"
+                aria-label="Clear template preset"
+                class="w-6 h-6 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/70 flex items-center justify-center shrink-0 transition-colors"
+              >
+                ${icons.closeCross('w-3.5 h-3.5')}
+              </button>
+            </div>`
+          : ''
+      }
+
       <div class="grid grid-cols-5 gap-2" role="group" aria-label="Aspect Ratio">
         ${ASPECT_RATIOS.map((ar) => {
           const active = this.state.aspectRatio === ar.value;
@@ -998,15 +1063,38 @@ class AdLocalizerApp {
       </div>
     `;
 
+    section.querySelector('#open-template-gallery-btn')?.addEventListener('click', () => {
+      this.state.workspaceTab = 'templates';
+      this.renderResultsToolbar();
+      this.renderResultsViewport();
+    });
+
+    section.querySelector('#sidebar-clear-template-btn')?.addEventListener('click', () => {
+      this.clearTemplatePreset();
+    });
+
     section.querySelectorAll<HTMLButtonElement>('button[data-aspect]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const ratio = btn.dataset.aspect as AspectRatioValue | undefined;
         if (ratio) {
           this.state.aspectRatio = ratio;
+          if (activeTemplate && activeTemplate.aspectRatio !== ratio) {
+            this.state.selectedTemplateId = null;
+          }
+          this.renderHeader();
           this.renderAspectSection();
+          this.renderResultsToolbar();
           this.renderResultsViewport();
         }
       });
+    });
+  }
+
+  private renderExportSection(): void {
+    const section = this.el('#export-section');
+    renderExportSettings(section, {
+      settings: this.state.exportSettings,
+      onChange: (next, options) => this.updateExportSettings(next, options),
     });
   }
 
@@ -1041,108 +1129,160 @@ class AdLocalizerApp {
   private renderResultsToolbar(): void {
     const toolbar = this.el('#results-toolbar');
     const total = this.state.results.length;
-
-    if (total === 0) {
-      toolbar.innerHTML = '';
-      return;
-    }
-
     const readyCount = this.state.results.filter((r) => Boolean(r.image)).length;
     const pendingCount = this.state.results.filter((r) => r.loading).length;
     const failedCount = this.state.results.filter((r) => !r.loading && Boolean(r.error)).length;
     const completedCount = readyCount + failedCount;
     const progressRatio = total > 0 ? completedCount / total : 0;
 
-    const tabs: ReadonlyArray<{ id: ResultFilter; label: string; count: number }> = [
+    const filterTabs: ReadonlyArray<{ id: ResultFilter; label: string; count: number }> = [
       { id: 'all', label: 'All', count: total },
       { id: 'ready', label: 'Ready', count: readyCount },
       { id: 'pending', label: 'Pending', count: pendingCount },
       { id: 'failed', label: 'Failed', count: failedCount },
     ];
 
+    const showStudioControls = this.state.workspaceTab === 'studio' && total > 0;
+    const exportSpec =
+      this.state.exportSettings.format === 'png'
+        ? 'PNG'
+        : `${this.state.exportSettings.format.toUpperCase()} ${this.state.exportSettings.quality}%`;
+
     toolbar.innerHTML = `
-      <div class="bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] px-6 lg:px-10 py-4 space-y-3">
+      <div class="bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] px-6 lg:px-10 py-3.5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-4">
-          <div class="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-well)] border border-[var(--border-subtle)]" role="tablist" aria-label="Filter localized assets">
-            ${tabs
-              .map((t) => {
-                const active = this.state.filter === t.id;
-                return `
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected="${active}"
-                    data-filter="${t.id}"
-                    class="h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                      active
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }"
-                  >
-                    <span>${t.label}</span>
-                    <span class="font-mono-tabular text-[11px] text-[var(--text-muted)]">${t.count}</span>
-                  </button>
-                `;
-              })
-              .join('')}
-          </div>
-
-          <div class="flex items-center gap-3 shrink-0">
-            <div class="hidden sm:flex items-center gap-2 text-xs text-[var(--text-secondary)] font-mono-tabular">
-              <span>${completedCount}/${total} done</span>
-              <span aria-hidden="true">·</span>
-              <span id="elapsed-timer">${this.state.elapsedSeconds.toFixed(1)}s</span>
-            </div>
-
-            <div class="flex items-center p-1 rounded-lg bg-[var(--bg-well)] border border-[var(--border-subtle)]" role="group" aria-label="Layout mode">
-              <button
-                type="button"
-                data-view="grid"
-                aria-label="Grid layout"
-                aria-pressed="${this.state.viewMode === 'grid'}"
-                class="w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
-                  this.state.viewMode === 'grid'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }"
-              >
-                ${icons.gridView('w-4 h-4')}
-              </button>
-              <button
-                type="button"
-                data-view="list"
-                aria-label="List layout"
-                aria-pressed="${this.state.viewMode === 'list'}"
-                class="w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
-                  this.state.viewMode === 'list'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }"
-              >
-                ${icons.listView('w-4 h-4')}
-              </button>
-            </div>
-
+          <div class="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-well)] border border-[var(--border-subtle)]" role="tablist" aria-label="Workspace view">
             <button
-              id="export-all-btn"
               type="button"
-              ${readyCount === 0 ? 'disabled' : ''}
-              class="h-10 px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              role="tab"
+              aria-selected="${this.state.workspaceTab === 'templates'}"
+              data-workspace-tab="templates"
+              class="h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+                this.state.workspaceTab === 'templates'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }"
             >
-              ${icons.downloadTray('w-4 h-4')}
-              <span>Export All${readyCount > 0 ? ` (${readyCount})` : ''}</span>
+              ${icons.templateLayout('w-3.5 h-3.5')}
+              <span>Template Gallery</span>
+              <span class="font-mono-tabular text-[11px] text-[var(--text-muted)]">${MARKETING_TEMPLATES.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${this.state.workspaceTab === 'studio'}"
+              data-workspace-tab="studio"
+              class="h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+                this.state.workspaceTab === 'studio'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }"
+            >
+              ${icons.globeMeridian('w-3.5 h-3.5')}
+              <span>Localization Studio</span>
+              <span class="font-mono-tabular text-[11px] text-[var(--text-muted)]">${total > 0 ? `${readyCount}/${total}` : this.state.aspectRatio}</span>
             </button>
           </div>
+
+          ${
+            showStudioControls
+              ? `<div class="flex flex-wrap items-center gap-3 shrink-0">
+                  <div class="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-well)] border border-[var(--border-subtle)]" role="tablist" aria-label="Filter localized assets">
+                    ${filterTabs
+                      .map((t) => {
+                        const active = this.state.filter === t.id;
+                        return `
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected="${active}"
+                            data-filter="${t.id}"
+                            class="h-8 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                              active
+                                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }"
+                          >
+                            <span>${t.label}</span>
+                            <span class="font-mono-tabular text-[11px] text-[var(--text-muted)]">${t.count}</span>
+                          </button>
+                        `;
+                      })
+                      .join('')}
+                  </div>
+
+                  <div class="hidden sm:flex items-center gap-2 text-xs text-[var(--text-secondary)] font-mono-tabular">
+                    <span>${completedCount}/${total} done</span>
+                    <span aria-hidden="true">·</span>
+                    <span id="elapsed-timer">${this.state.elapsedSeconds.toFixed(1)}s</span>
+                  </div>
+
+                  <div class="flex items-center p-1 rounded-lg bg-[var(--bg-well)] border border-[var(--border-subtle)]" role="group" aria-label="Layout mode">
+                    <button
+                      type="button"
+                      data-view="grid"
+                      aria-label="Grid layout"
+                      aria-pressed="${this.state.viewMode === 'grid'}"
+                      class="w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
+                        this.state.viewMode === 'grid'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }"
+                    >
+                      ${icons.gridView('w-4 h-4')}
+                    </button>
+                    <button
+                      type="button"
+                      data-view="list"
+                      aria-label="List layout"
+                      aria-pressed="${this.state.viewMode === 'list'}"
+                      class="w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
+                        this.state.viewMode === 'list'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }"
+                    >
+                      ${icons.listView('w-4 h-4')}
+                    </button>
+                  </div>
+
+                  <button
+                    id="export-all-btn"
+                    type="button"
+                    ${readyCount === 0 ? 'disabled' : ''}
+                    class="h-10 px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    ${icons.downloadTray('w-4 h-4')}
+                    <span>Export ${readyCount > 0 ? `(${readyCount}) · ` : ''}${exportSpec}</span>
+                  </button>
+                </div>`
+              : ''
+          }
         </div>
 
-        <div class="h-1 w-full rounded-full bg-[var(--bg-well)] overflow-hidden" role="progressbar" aria-valuenow="${Math.round(progressRatio * 100)}" aria-valuemin="0" aria-valuemax="100">
-          <div
-            class="h-full bg-[var(--accent)] origin-left transition-transform duration-200 ease-out"
-            style="transform: scaleX(${progressRatio});"
-          ></div>
-        </div>
+        ${
+          showStudioControls
+            ? `<div class="h-1 w-full rounded-full bg-[var(--bg-well)] overflow-hidden" role="progressbar" aria-valuenow="${Math.round(progressRatio * 100)}" aria-valuemin="0" aria-valuemax="100">
+                <div
+                  class="h-full bg-[var(--accent)] origin-left transition-transform duration-200 ease-out"
+                  style="transform: scaleX(${progressRatio});"
+                ></div>
+              </div>`
+            : ''
+        }
       </div>
     `;
+
+    toolbar.querySelectorAll<HTMLButtonElement>('button[data-workspace-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.workspaceTab as WorkspaceTab | undefined;
+        if (tab && tab !== this.state.workspaceTab) {
+          this.state.workspaceTab = tab;
+          this.renderResultsToolbar();
+          this.renderResultsViewport();
+        }
+      });
+    });
 
     toolbar.querySelectorAll<HTMLButtonElement>('button[data-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1175,9 +1315,26 @@ class AdLocalizerApp {
     const viewport = this.el('#results-viewport');
     const aspectCss = this.getActiveAspectCss();
 
+    if (this.state.workspaceTab === 'templates') {
+      viewport.className = 'flex-1 overflow-y-auto p-6 lg:p-10 studio-grid-bg';
+      renderTemplateGallery(viewport, {
+        selectedTemplateId: this.state.selectedTemplateId,
+        platformFilter: this.state.templatePlatform,
+        onSelectTemplate: (template) => this.applyTemplate(template),
+        onFilterPlatform: (platform) => {
+          this.state.templatePlatform = platform;
+          this.renderResultsViewport();
+        },
+        onClearTemplate: () => this.clearTemplatePreset(),
+      });
+      return;
+    }
+
     if (this.state.results.length === 0) {
-      viewport.className = 'flex-1 overflow-y-auto p-6 lg:p-10 studio-grid-bg flex items-center justify-center';
+      viewport.className =
+        'flex-1 overflow-y-auto p-6 lg:p-10 studio-grid-bg flex items-center justify-center';
       const ref = this.state.uploadedReference;
+      const activeTemplate = this.getActiveTemplate();
       viewport.innerHTML = `
         <div class="w-full max-w-lg text-center space-y-6">
           <div class="mx-auto w-full max-w-sm rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
@@ -1186,11 +1343,17 @@ class AdLocalizerApp {
                 ref
                   ? `<img src="data:${sanitizeImageMime(ref.mimeType)};base64,${ref.data}" alt="Selected master creative preview" class="w-full h-full object-contain rounded" />`
                   : `<span class="text-[var(--accent)] mb-2">${icons.aspectRatioFrame(this.state.aspectRatio, 'w-9 h-9')}</span>
-                     <span class="font-mono-tabular text-xs font-medium text-[var(--text-secondary)]">Canvas ${this.state.aspectRatio}</span>`
+                     <span class="font-mono-tabular text-xs font-medium text-[var(--text-secondary)]">
+                       ${
+                         activeTemplate
+                           ? `${escapeHtml(activeTemplate.name)} · ${activeTemplate.widthPx}×${activeTemplate.heightPx} (${activeTemplate.aspectRatio})`
+                           : `Canvas ${this.state.aspectRatio}`
+                       }
+                     </span>`
               }
             </div>
           </div>
-          <div class="space-y-1.5">
+          <div class="space-y-2">
             <h3 class="font-display text-xl font-semibold text-[var(--text-primary)]">
               ${ref ? 'Ready to Localize' : 'Awaiting Master Creative'}
             </h3>
@@ -1198,12 +1361,28 @@ class AdLocalizerApp {
               ${
                 ref
                   ? 'Choose target countries on the left and run localization to preview and compare every market variant here.'
-                  : 'Upload your advertisement image, select target countries, and choose an output aspect ratio.'
+                  : 'Upload your advertisement image, select target countries, or pick a preset from the Template Gallery.'
               }
             </p>
+            <div>
+              <button
+                id="empty-open-templates-btn"
+                type="button"
+                class="mt-2 h-9 px-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-well)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-2 transition-colors"
+              >
+                ${icons.templateLayout('w-3.5 h-3.5 text-[var(--accent)]')}
+                <span>Browse Template Gallery</span>
+              </button>
+            </div>
           </div>
         </div>
       `;
+
+      viewport.querySelector('#empty-open-templates-btn')?.addEventListener('click', () => {
+        this.state.workspaceTab = 'templates';
+        this.renderResultsToolbar();
+        this.renderResultsViewport();
+      });
       return;
     }
 
@@ -1340,7 +1519,12 @@ class AdLocalizerApp {
         const market = btn.dataset.downloadMarket;
         const found = this.state.results.find((r) => r.market === market && Boolean(r.image));
         if (found?.image) {
-          triggerDownload(found.image, found.mimeType, found.market);
+          void triggerDownload(
+            found.image,
+            found.mimeType,
+            found.market,
+            this.state.exportSettings
+          );
         }
       });
     });
@@ -1378,6 +1562,7 @@ class AdLocalizerApp {
     const safeMarket = escapeHtml(current.market);
     const safeMime = sanitizeImageMime(current.mimeType);
     const hasMultiple = ready.length > 1;
+    const exportFormatLabel = this.state.exportSettings.format.toUpperCase();
 
     container.innerHTML = `
       <div
@@ -1409,7 +1594,7 @@ class AdLocalizerApp {
               }
               <button id="modal-download-btn" type="button" class="h-9 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors">
                 ${icons.downloadTray('w-4 h-4')}
-                <span>Download</span>
+                <span id="modal-download-label">Download ${exportFormatLabel}</span>
               </button>
               <button id="modal-close-btn" type="button" aria-label="Close comparison" class="w-9 h-9 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-well)] text-[var(--text-primary)] flex items-center justify-center transition-colors">
                 ${icons.closeCross('w-4 h-4')}
@@ -1530,7 +1715,12 @@ class AdLocalizerApp {
     });
     container.querySelector('#modal-download-btn')?.addEventListener('click', () => {
       if (current.image) {
-        triggerDownload(current.image, current.mimeType, current.market);
+        void triggerDownload(
+          current.image,
+          current.mimeType,
+          current.market,
+          this.state.exportSettings
+        );
       }
     });
   }

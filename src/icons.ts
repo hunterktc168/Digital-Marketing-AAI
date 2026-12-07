@@ -4,6 +4,7 @@
  */
 
 import type { AspectRatioValue } from '../shared/constants';
+import type { TemplatePlatform } from './templates';
 
 function svg(body: string, className = 'w-5 h-5', viewBox = '0 0 24 24'): string {
   return `<svg viewBox="${viewBox}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="${className}">${body}</svg>`;
@@ -143,6 +144,15 @@ export const icons = {
     );
   },
 
+  templateLayout(className = 'w-4 h-4'): string {
+    return svg(
+      `<rect x="3.5" y="4" width="17" height="16" rx="2" />
+       <path d="M3.5 9.5h17" />
+       <path d="M10.5 9.5V20" />`,
+      className
+    );
+  },
+
   chevronLeft(className = 'w-4 h-4'): string {
     return svg(`<path d="m15 6-6 6 6 6" />`, className);
   },
@@ -178,5 +188,45 @@ export const icons = {
         break;
     }
     return svg(rect, className);
+  },
+
+  platformIcon(platform: TemplatePlatform, className = 'w-4 h-4'): string {
+    switch (platform) {
+      case 'Instagram':
+        return svg(
+          `<rect x="3.5" y="3.5" width="17" height="17" rx="5" />
+           <circle cx="12" cy="12" r="4" />
+           <circle cx="17.2" cy="6.8" r="0.8" fill="currentColor" stroke="none" />`,
+          className
+        );
+      case 'Facebook':
+        return svg(
+          `<rect x="3.5" y="3.5" width="17" height="17" rx="4" />
+           <path d="M13.5 20.5v-7.5h2.3l.4-2.8h-2.7V8.5c0-.8.3-1.4 1.5-1.4h1.3V4.6c-.2 0-1-.1-1.9-.1-2 0-3.4 1.2-3.4 3.5v2.2H8.8V13H11v7.5" />`,
+          className
+        );
+      case 'LinkedIn':
+        return svg(
+          `<rect x="3.5" y="3.5" width="17" height="17" rx="3.5" />
+           <path d="M8 10.5v6" />
+           <circle cx="8" cy="7.6" r="0.8" fill="currentColor" stroke="none" />
+           <path d="M11.5 16.5v-6" />
+           <path d="M11.5 12.5a2.5 2.5 0 0 1 5 0v4" />`,
+          className
+        );
+      case 'X':
+        return svg(
+          `<path d="M4.5 4.5 19.5 19.5" />
+           <path d="M19.5 4.5 4.5 19.5" />`,
+          className
+        );
+      case 'Display':
+        return svg(
+          `<rect x="3" y="4.5" width="18" height="12.5" rx="2" />
+           <path d="M8.5 20h7" />
+           <path d="M12 17v3" />`,
+          className
+        );
+    }
   },
 };
